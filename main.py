@@ -3,29 +3,48 @@ import cv2
 import mediapipe as mp
 import pyautogui
 import time
+import math
+
+# ---------------- SETTINGS ----------------
 
 pyautogui.FAILSAFE = True
 pyautogui.PAUSE = 0
 
 screen_w, screen_h = pyautogui.size()
 
-BaseOptions = mp.tasks.BaseOptions
-HandLandmarker = mp.tasks.vision.HandLandmarker
-HandLandmarkerOptions = mp.tasks.vision.HandLandmarkerOptions
-RunningMode = mp.tasks.vision.RunningMode
+camera = cv2.VideoCapture(0)
 
-options = HandLandmarkerOptions(
+mode = "HAND"
+
+smoothening = 4
+previous_x, previous_y = 0, 0
+
+scroll_previous_y = None
+scroll_accumulator = 0
+scroll_speed = 0.8
+
+right_pinching = False
+
+# ---------------- MEDIAPIPE MODELS ----------------
+
+BaseOptions = mp.tasks.BaseOptions
+Vision = mp.tasks.vision
+
+hand_options = Vision.HandLandmarkerOptions(
     base_options=BaseOptions(
         model_asset_path="hand_landmarker.task"
     ),
-    running_mode=RunningMode.VIDEO,
+    running_mode=Vision.RunningMode.VIDEO,
     num_hands=1
 )
 
-camera = cv2.VideoCapture(0)
-
-previous_x, previous_y = 0, 0
-smoothening = 5
+face_options = Vision.FaceLandmarkerOptions(
+    base_options=BaseOptions(
+        model_asset_path="face_landmarker.task"
+    ),
+    running_mode=Vision.RunningMode.VIDEO,
+    num_faces=1
+)
 
 connections = [
     (0,1),(1,2),(2,3),(3,4),
@@ -36,95 +55,352 @@ connections = [
     (0,17)
 ]
 
+# ---------------- EYE TRACKING FUNCTION ----------------
+
+def get_eye_position(face, width, height):
+
+    # Iris centres
+    left_iris = face[468]
+    right_iris = face[473]
+
+    # Eye corners
+    left_outer = face[33]
+    left_inner = face[133]
+
+    right_inner = face[362]
+    right_outer = face[263]
+
+    # Horizontal eye position
+    left_x = (
+        (left_iris.x - left_outer.x) /
+        (left_inner.x - left_outer.x)
+    )
+
+    right_x = (
+        (right_iris.x - right_inner.x) /
+        (right_outer.x - right_inner.x)
+    )
+
+    gaze_x = (left_x + right_x) / 2
+
+    # Vertical eye position
+    left_top = face[159].y
+    left_bottom = face[145].y
+
+    right_top = face[386].y
+    right_bottom = face[374].y
+
+    left_y = (
+        (left_iris.y - left_top) /
+        (left_bottom - left_top)
+    )
+
+    right_y = (
+        (right_iris.y - right_top) /
+        (right_bottom - right_top)
+    )
+
+    gaze_y = (left_y + right_y) / 2
+
+    # Map eye position to screen
+    gaze_x = (gaze_x - 0.20) / 0.60
+    gaze_y = (gaze_y - 0.20) / 0.60
+
+    gaze_x = max(0, min(1, gaze_x))
+    gaze_y = max(0, min(1, gaze_y))
+
+    return (
+        int(gaze_x * (screen_w - 1)),
+        int(gaze_y * (screen_h - 1))
+    )
+
+
+# ---------------- MAIN PROGRAM ----------------
+
 try:
-    with HandLandmarker.create_from_options(options) as landmarker:
 
-        while True:
-            success, frame = camera.read()
+    with Vision.HandLandmarker.create_from_options(
+        hand_options
+    ) as hand_detector:
 
-            if not success:
-                break
+        with Vision.FaceLandmarker.create_from_options(
+            face_options
+        ) as face_detector:
 
-            frame = cv2.flip(frame, 1)
-            height, width, _ = frame.shape
+            while True:
 
-            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                success, frame = camera.read()
 
-            mp_image = mp.Image(
-                image_format=mp.ImageFormat.SRGB,
-                data=rgb
-            )
+                if not success:
+                    break
 
-            timestamp = time.monotonic_ns() // 1_000_000
+                frame = cv2.flip(frame, 1)
 
-            result = landmarker.detect_for_video(
-                mp_image, timestamp
-            )
+                height, width, _ = frame.shape
 
-            if result.hand_landmarks:
+                rgb = cv2.cvtColor(
+                    frame, cv2.COLOR_BGR2RGB
+                )
 
-                hand = result.hand_landmarks[0]
-                points = []
+                mp_image = mp.Image(
+                    image_format=mp.ImageFormat.SRGB,
+                    data=rgb
+                )
 
-                for landmark in hand:
-                    x = int(landmark.x * width)
-                    y = int(landmark.y * height)
-                    points.append((x, y))
+                timestamp = time.monotonic_ns() // 1_000_000
 
-                for start, end in connections:
-                    cv2.line(
-                        frame, points[start], points[end],
-                        (0, 255, 0), 2
+                # KEYBOARD CONTROLS
+                key = cv2.waitKey(1) & 0xFF
+
+                if key == ord("q"):
+                    break
+
+                elif key == ord("e"):
+                    mode = "EYE"
+                    scroll_previous_y = None
+                    print("EYE CONTROL ENABLED")
+
+                elif key == ord("h"):
+                    mode = "HAND"
+                    scroll_previous_y = None
+                    print("HAND CONTROL ENABLED")
+
+                # ---------------- HAND MODE ----------------
+
+                if mode == "HAND":
+
+                    result = hand_detector.detect_for_video(
+                        mp_image, timestamp
                     )
 
-                for x, y in points:
-                    cv2.circle(frame, (x, y), 4, (0, 0, 255), -1)
+                    if result.hand_landmarks:
 
-                # INDEX FINGER TIP
-                index_x, index_y = points[8]
+                        hand = result.hand_landmarks[0]
 
-                # CAMERA COORDINATES TO SCREEN COORDINATES
-                target_x = int(
-                    (index_x / width) * screen_w
-                )
-                target_y = int(
-                    (index_y / height) * screen_h
-                )
+                        points = []
 
-                # SMOOTH MOVEMENT
-                current_x = previous_x + (
-                    target_x - previous_x
-                ) / smoothening
+                        for landmark in hand:
+                            x = int(landmark.x * width)
+                            y = int(landmark.y * height)
+                            points.append((x, y))
 
-                current_y = previous_y + (
-                    target_y - previous_y
-                ) / smoothening
+                        # Draw hand skeleton
+                        for start, end in connections:
+                            cv2.line(
+                                frame,
+                                points[start],
+                                points[end],
+                                (0, 255, 0),
+                                2
+                            )
 
-                current_x = max(0, min(screen_w - 1, int(current_x)))
-                current_y = max(0, min(screen_h - 1, int(current_y)))
+                        for x, y in points:
+                            cv2.circle(
+                                frame,
+                                (x, y),
+                                4,
+                                (0, 0, 255),
+                                -1
+                            )
 
-                pyautogui.moveTo(current_x, current_y)
+                        thumb = hand[4]
+                        index = hand[8]
+                        middle = hand[12]
 
-                previous_x = current_x
-                previous_y = current_y
+                        index_x, index_y = points[8]
 
-                cv2.circle(
-                    frame, (index_x, index_y),
-                    12, (255, 0, 255), -1
+                        # Thumb + index pinch
+                        left_distance = math.hypot(
+                            thumb.x - index.x,
+                            thumb.y - index.y
+                        )
+
+                        # Thumb + middle pinch
+                        right_distance = math.hypot(
+                            thumb.x - middle.x,
+                            thumb.y - middle.y
+                        )
+
+                        # FAST SCROLL WHILE HOLDING PINCH
+                        if left_distance < 0.045:
+
+                            if scroll_previous_y is not None:
+
+                                movement = (
+                                    scroll_previous_y - index_y
+                                )
+
+                                scroll_accumulator += (
+                                    movement * scroll_speed
+                                )
+
+                                scroll_amount = int(
+                                    scroll_accumulator
+                                )
+
+                                if scroll_amount != 0:
+                                    pyautogui.scroll(
+                                        scroll_amount
+                                    )
+
+                                    scroll_accumulator -= scroll_amount
+
+                            scroll_previous_y = index_y
+
+                            status = "FAST SCROLL - PINCH HELD"
+                            color = (255, 255, 0)
+
+                        else:
+
+                            scroll_previous_y = None
+                            scroll_accumulator = 0
+
+                            # Cursor movement
+                            target_x = int(
+                                index_x / width * screen_w
+                            )
+
+                            target_y = int(
+                                index_y / height * screen_h
+                            )
+
+                            current_x = previous_x + (
+                                target_x - previous_x
+                            ) / smoothening
+
+                            current_y = previous_y + (
+                                target_y - previous_y
+                            ) / smoothening
+
+                            current_x = max(
+                                0, min(screen_w - 1, int(current_x))
+                            )
+
+                            current_y = max(
+                                0, min(screen_h - 1, int(current_y))
+                            )
+
+                            pyautogui.moveTo(
+                                current_x, current_y
+                            )
+
+                            previous_x = current_x
+                            previous_y = current_y
+
+                            status = "HAND MOUSE ACTIVE"
+                            color = (0, 255, 0)
+
+                        # RIGHT CLICK
+                        if right_distance < 0.045 and not right_pinching:
+
+                            pyautogui.rightClick()
+                            right_pinching = True
+
+                        if right_distance > 0.075:
+                            right_pinching = False
+
+                        cv2.circle(
+                            frame,
+                            (index_x, index_y),
+                            10,
+                            (255, 0, 255),
+                            -1
+                        )
+
+                    else:
+                        scroll_previous_y = None
+                        scroll_accumulator = 0
+                        status = "SHOW YOUR HAND"
+                        color = (0, 0, 255)
+
+                # ---------------- EYE MODE ----------------
+
+                else:
+
+                    face_result = face_detector.detect_for_video(
+                        mp_image, timestamp
+                    )
+
+                    if face_result.face_landmarks:
+
+                        face = face_result.face_landmarks[0]
+
+                        gaze_x, gaze_y = get_eye_position(
+                            face, width, height
+                        )
+
+                        # Smooth eye cursor
+                        current_x = previous_x + (
+                            gaze_x - previous_x
+                        ) / 3
+
+                        current_y = previous_y + (
+                            gaze_y - previous_y
+                        ) / 3
+
+                        current_x = max(
+                            0, min(screen_w - 1, int(current_x))
+                        )
+
+                        current_y = max(
+                            0, min(screen_h - 1, int(current_y))
+                        )
+
+                        pyautogui.moveTo(
+                            current_x, current_y
+                        )
+
+                        previous_x = current_x
+                        previous_y = current_y
+
+                        cv2.putText(
+                            frame,
+                            "EYES DETECTED",
+                            (20, 85),
+                            cv2.FONT_HERSHEY_SIMPLEX,
+                            0.7,
+                            (0, 255, 0),
+                            2
+                        )
+
+                        status = "EYE CONTROL ACTIVE"
+                        color = (255, 0, 255)
+
+                    else:
+
+                        status = "FACE NOT DETECTED"
+                        color = (0, 0, 255)
+
+                # ---------------- DISPLAY ----------------
+
+                cv2.putText(
+                    frame,
+                    status,
+                    (20, 40),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.7,
+                    color,
+                    2
                 )
 
                 cv2.putText(
-                    frame, "MOUSE CONTROL ACTIVE",
-                    (20, 40),
+                    frame,
+                    "E = EYE MODE | H = HAND MODE | Q = QUIT",
+                    (20, height - 20),
                     cv2.FONT_HERSHEY_SIMPLEX,
-                    0.8, (0, 255, 0), 2
+                    0.55,
+                    (255, 255, 255),
+                    2
                 )
 
-            cv2.imshow("VIRTUAL CONTROL", frame)
-
-            if cv2.waitKey(1) & 0xFF == ord("q"):
-                break
+                cv2.imshow(
+                    "VIRTUAL CONTROL",
+                    frame
+                )
 
 finally:
+
     camera.release()
     cv2.destroyAllWindows()
+
+    print("VIRTUAL CONTROL CLOSED")
