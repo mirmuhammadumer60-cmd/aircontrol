@@ -23,6 +23,9 @@ previous_x, previous_y = 0, 0
 right_pinching = False
 left_pinching = False
 double_pinching = False
+scroll_previous_y = None
+scroll_accumulator = 0.0
+scroll_sensitivity = 80
 
 # ---------------- MEDIAPIPE MODELS ----------------
 
@@ -157,11 +160,13 @@ try:
                 elif key == ord("e"):
                     mode = "EYE"
                     scroll_previous_y = None
+                    scroll_accumulator = 0.0
                     print("EYE CONTROL ENABLED")
 
                 elif key == ord("h"):
                     mode = "HAND"
                     scroll_previous_y = None
+                    scroll_accumulator = 0.0
                     print("HAND CONTROL ENABLED")
 
                 # ---------------- HAND MODE ----------------
@@ -209,6 +214,16 @@ try:
                         index_x, index_y = points[8]
                         thumb_x, thumb_y = points[4]
 
+                        # Three straight fingers activate hand scrolling.
+                        scrolling = all(
+                            hand[tip].y < hand[pip].y < hand[mcp].y
+                            for tip, pip, mcp in (
+                                (8, 6, 5),
+                                (12, 10, 9),
+                                (16, 14, 13),
+                            )
+                        )
+
                         # Thumb + index pinch
                         left_distance = math.hypot(
                             thumb.x - index.x,
@@ -221,74 +236,98 @@ try:
                             thumb.y - middle.y
                         )
 
-                        # Cursor movement with frame margin (Thumb is the main cursor)
-                        margin_x = int(width * frame_margin)
-                        margin_y = int(height * frame_margin)
-
-                        norm_x = (thumb_x - margin_x) / (width - 2 * margin_x)
-                        norm_y = (thumb_y - margin_y) / (height - 2 * margin_y)
-
-                        norm_x = max(0.0, min(1.0, norm_x))
-                        norm_y = max(0.0, min(1.0, norm_y))
-
-                        target_x = int(norm_x * screen_w)
-                        target_y = int(norm_y * screen_h)
-
-                        current_x = previous_x + (
-                            target_x - previous_x
-                        ) / smoothening
-
-                        current_y = previous_y + (
-                            target_y - previous_y
-                        ) / smoothening
-
-                        current_x = max(
-                            0, min(screen_w - 1, int(current_x))
-                        )
-
-                        current_y = max(
-                            0, min(screen_h - 1, int(current_y))
-                        )
-
-                        pyautogui.moveTo(
-                            current_x, current_y
-                        )
-
-                        previous_x = current_x
-                        previous_y = current_y
-
-                        status = "HAND MOUSE ACTIVE"
-                        color = (0, 255, 0)
-
-                        # DOUBLE CLICK (Thumb + Index + Middle all together)
-                        if left_distance < 0.045 and right_distance < 0.045 and not double_pinching:
-                            pyautogui.doubleClick()
-                            double_pinching = True
-                            status = "DOUBLE CLICK"
-                            color = (0, 0, 255)
-
-                        elif left_distance > 0.075 or right_distance > 0.075:
-                            double_pinching = False
-
-                        # LEFT CLICK (Thumb + Index pinch)
-                        if not double_pinching and left_distance < 0.045 and not left_pinching:
-                            pyautogui.click()
-                            left_pinching = True
-                            status = "LEFT CLICK"
-                            color = (255, 255, 0)
-
-                        if left_distance > 0.075:
+                        if scrolling:
                             left_pinching = False
-
-                        # RIGHT CLICK (Thumb + Middle pinch)
-                        if not double_pinching and right_distance < 0.045 and not right_pinching:
-                            pyautogui.rightClick()
-                            right_pinching = True
-                            status = "RIGHT CLICK"
-                            color = (0, 255, 255)
-
-                        if right_distance > 0.075:
                             right_pinching = False
+                            double_pinching = False
+                            scroll_y = (
+                                hand[8].y + hand[12].y + hand[16].y
+                            ) / 3
+
+                            if scroll_previous_y is not None:
+                                scroll_accumulator += (
+                                    scroll_previous_y - scroll_y
+                                ) * scroll_sensitivity
+                                scroll_amount = int(scroll_accumulator)
+                                if scroll_amount:
+                                    pyautogui.scroll(scroll_amount)
+                                    scroll_accumulator -= scroll_amount
+
+                            scroll_previous_y = scroll_y
+                            status = "THREE-FINGER SCROLL"
+                            color = (255, 0, 255)
+                        else:
+                            scroll_previous_y = None
+                            scroll_accumulator = 0.0
+
+                            # Cursor movement with frame margin (Thumb is the main cursor)
+                            margin_x = int(width * frame_margin)
+                            margin_y = int(height * frame_margin)
+
+                            norm_x = (thumb_x - margin_x) / (width - 2 * margin_x)
+                            norm_y = (thumb_y - margin_y) / (height - 2 * margin_y)
+
+                            norm_x = max(0.0, min(1.0, norm_x))
+                            norm_y = max(0.0, min(1.0, norm_y))
+
+                            target_x = int(norm_x * screen_w)
+                            target_y = int(norm_y * screen_h)
+
+                            current_x = previous_x + (
+                                target_x - previous_x
+                            ) / smoothening
+
+                            current_y = previous_y + (
+                                target_y - previous_y
+                            ) / smoothening
+
+                            current_x = max(
+                                0, min(screen_w - 1, int(current_x))
+                            )
+
+                            current_y = max(
+                                0, min(screen_h - 1, int(current_y))
+                            )
+
+                            pyautogui.moveTo(
+                                current_x, current_y
+                            )
+
+                            previous_x = current_x
+                            previous_y = current_y
+
+                            status = "HAND MOUSE ACTIVE"
+                            color = (0, 255, 0)
+
+                            # DOUBLE CLICK (Thumb + Index + Middle all together)
+                            if left_distance < 0.045 and right_distance < 0.045 and not double_pinching:
+                                pyautogui.doubleClick()
+                                double_pinching = True
+                                status = "DOUBLE CLICK"
+                                color = (0, 0, 255)
+
+                            elif left_distance > 0.075 or right_distance > 0.075:
+                                double_pinching = False
+
+                            # LEFT CLICK (Thumb + Index pinch)
+                            if not double_pinching and left_distance < 0.045 and not left_pinching:
+                                pyautogui.click()
+                                left_pinching = True
+                                status = "LEFT CLICK"
+                                color = (255, 255, 0)
+
+                            if left_distance > 0.075:
+                                left_pinching = False
+
+                            # RIGHT CLICK (Thumb + Middle pinch)
+                            if not double_pinching and right_distance < 0.045 and not right_pinching:
+                                pyautogui.rightClick()
+                                right_pinching = True
+                                status = "RIGHT CLICK"
+                                color = (0, 255, 255)
+
+                            if right_distance > 0.075:
+                                right_pinching = False
 
                         cv2.circle(
                             frame,
@@ -299,6 +338,8 @@ try:
                         )
 
                     else:
+                        scroll_previous_y = None
+                        scroll_accumulator = 0.0
                         status = "SHOW YOUR HAND"
                         color = (0, 0, 255)
 
@@ -374,7 +415,7 @@ try:
 
                 cv2.putText(
                     frame,
-                    "E = EYE MODE | H = HAND MODE | Q = QUIT",
+                    "3-FINGER SCROLL | E:EYE | H:HAND | Q:QUIT",
                     (20, height - 20),
                     cv2.FONT_HERSHEY_SIMPLEX,
                     0.55,
