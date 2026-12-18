@@ -25,7 +25,7 @@ left_pinching = False
 double_pinching = False
 scroll_previous_y = None
 scroll_accumulator = 0.0
-scroll_sensitivity = 80
+scroll_sensitivity = 240
 
 # ---------------- MEDIAPIPE MODELS ----------------
 
