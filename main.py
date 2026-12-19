@@ -24,8 +24,12 @@ right_pinching = False
 left_pinching = False
 double_pinching = False
 scroll_previous_y = None
+scroll_previous_time = None
 scroll_accumulator = 0.0
-scroll_sensitivity = 240
+scroll_base_sensitivity = 320
+scroll_acceleration = 4.0
+scroll_acceleration_threshold = 0.05
+scroll_max_multiplier = 5.0
 left_mouse_down = False
 
 
@@ -173,6 +177,7 @@ try:
                     double_pinching = False
                     mode = "EYE"
                     scroll_previous_y = None
+                    scroll_previous_time = None
                     scroll_accumulator = 0.0
                     print("EYE CONTROL ENABLED")
 
@@ -183,6 +188,7 @@ try:
                     double_pinching = False
                     mode = "HAND"
                     scroll_previous_y = None
+                    scroll_previous_time = None
                     scroll_accumulator = 0.0
                     print("HAND CONTROL ENABLED")
 
@@ -270,16 +276,39 @@ try:
                                 hand[8].y + hand[12].y + hand[16].y
                             ) / 3
 
-                            if scroll_previous_y is not None:
+                            if (
+                                scroll_previous_y is not None
+                                and scroll_previous_time is not None
+                            ):
+                                elapsed = max(
+                                    (timestamp - scroll_previous_time) / 1000.0,
+                                    1 / 120,
+                                )
+                                scroll_delta = scroll_previous_y - scroll_y
+                                scroll_speed = abs(scroll_delta) / elapsed
+                                speed_multiplier = min(
+                                    scroll_max_multiplier,
+                                    1
+                                    + max(
+                                        0.0,
+                                        scroll_speed
+                                        - scroll_acceleration_threshold,
+                                    )
+                                    * scroll_acceleration,
+                                )
+                                sensitivity = (
+                                    scroll_base_sensitivity * speed_multiplier
+                                )
                                 scroll_accumulator += (
-                                    scroll_previous_y - scroll_y
-                                ) * scroll_sensitivity
+                                    scroll_delta * sensitivity
+                                )
                                 scroll_amount = int(scroll_accumulator)
                                 if scroll_amount:
                                     pyautogui.scroll(scroll_amount)
                                     scroll_accumulator -= scroll_amount
 
                             scroll_previous_y = scroll_y
+                            scroll_previous_time = timestamp
                             status = "THREE-FINGER SCROLL"
                             color = (255, 0, 255)
                         elif scroll_clutch:
@@ -288,11 +317,13 @@ try:
                             right_pinching = False
                             double_pinching = False
                             scroll_previous_y = None
+                            scroll_previous_time = None
                             scroll_accumulator = 0.0
                             status = "SCROLL PAUSED - RESET HAND"
                             color = (0, 165, 255)
                         else:
                             scroll_previous_y = None
+                            scroll_previous_time = None
                             scroll_accumulator = 0.0
 
                             # Cursor movement with frame margin (Thumb is the main cursor)
@@ -387,6 +418,7 @@ try:
                         right_pinching = False
                         double_pinching = False
                         scroll_previous_y = None
+                        scroll_previous_time = None
                         scroll_accumulator = 0.0
                         status = "SHOW YOUR HAND"
                         color = (0, 0, 255)
