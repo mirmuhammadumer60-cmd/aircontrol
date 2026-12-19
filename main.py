@@ -231,14 +231,22 @@ try:
                         index_x, index_y = points[8]
                         thumb_x, thumb_y = points[4]
 
-                        # Three straight fingers activate hand scrolling.
-                        scrolling = all(
+                        # Index and middle stay straight while the ring finger
+                        # selects scrolling or the repositioning clutch.
+                        index_middle_extended = all(
                             hand[tip].y < hand[pip].y < hand[mcp].y
                             for tip, pip, mcp in (
                                 (8, 6, 5),
                                 (12, 10, 9),
-                                (16, 14, 13),
                             )
+                        )
+                        ring_extended = (
+                            hand[16].y < hand[14].y < hand[13].y
+                        )
+                        scrolling = index_middle_extended and ring_extended
+                        scroll_clutch = (
+                            index_middle_extended
+                            and hand[16].y > hand[14].y
                         )
 
                         # Thumb + index pinch
@@ -274,6 +282,15 @@ try:
                             scroll_previous_y = scroll_y
                             status = "THREE-FINGER SCROLL"
                             color = (255, 0, 255)
+                        elif scroll_clutch:
+                            release_left_mouse()
+                            left_pinching = False
+                            right_pinching = False
+                            double_pinching = False
+                            scroll_previous_y = None
+                            scroll_accumulator = 0.0
+                            status = "SCROLL PAUSED - RESET HAND"
+                            color = (0, 165, 255)
                         else:
                             scroll_previous_y = None
                             scroll_accumulator = 0.0
@@ -446,7 +463,7 @@ try:
 
                 cv2.putText(
                     frame,
-                    "3-FINGER SCROLL | E:EYE | H:HAND | Q:QUIT",
+                    "SCROLL: 3 FINGERS | RESET: CURL RING | E:EYE H:HAND Q:QUIT",
                     (20, height - 20),
                     cv2.FONT_HERSHEY_SIMPLEX,
                     0.55,
