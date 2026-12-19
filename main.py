@@ -26,6 +26,15 @@ double_pinching = False
 scroll_previous_y = None
 scroll_accumulator = 0.0
 scroll_sensitivity = 240
+left_mouse_down = False
+
+
+def release_left_mouse():
+    global left_mouse_down
+
+    if left_mouse_down:
+        pyautogui.mouseUp()
+        left_mouse_down = False
 
 # ---------------- MEDIAPIPE MODELS ----------------
 
@@ -158,12 +167,20 @@ try:
                     break
 
                 elif key == ord("e"):
+                    release_left_mouse()
+                    left_pinching = False
+                    right_pinching = False
+                    double_pinching = False
                     mode = "EYE"
                     scroll_previous_y = None
                     scroll_accumulator = 0.0
                     print("EYE CONTROL ENABLED")
 
                 elif key == ord("h"):
+                    release_left_mouse()
+                    left_pinching = False
+                    right_pinching = False
+                    double_pinching = False
                     mode = "HAND"
                     scroll_previous_y = None
                     scroll_accumulator = 0.0
@@ -237,6 +254,7 @@ try:
                         )
 
                         if scrolling:
+                            release_left_mouse()
                             left_pinching = False
                             right_pinching = False
                             double_pinching = False
@@ -296,13 +314,20 @@ try:
                             previous_x = current_x
                             previous_y = current_y
 
-                            status = "HAND MOUSE ACTIVE"
+                            status = (
+                                "DRAGGING"
+                                if left_mouse_down
+                                else "HAND MOUSE ACTIVE"
+                            )
                             color = (0, 255, 0)
 
                             # DOUBLE CLICK (Thumb + Index + Middle all together)
                             if left_distance < 0.045 and right_distance < 0.045 and not double_pinching:
+                                release_left_mouse()
                                 pyautogui.doubleClick()
                                 double_pinching = True
+                                left_pinching = True
+                                right_pinching = True
                                 status = "DOUBLE CLICK"
                                 color = (0, 0, 255)
 
@@ -311,12 +336,14 @@ try:
 
                             # LEFT CLICK (Thumb + Index pinch)
                             if not double_pinching and left_distance < 0.045 and not left_pinching:
-                                pyautogui.click()
+                                pyautogui.mouseDown()
+                                left_mouse_down = True
                                 left_pinching = True
-                                status = "LEFT CLICK"
+                                status = "DRAGGING"
                                 color = (255, 255, 0)
 
                             if left_distance > 0.075:
+                                release_left_mouse()
                                 left_pinching = False
 
                             # RIGHT CLICK (Thumb + Middle pinch)
@@ -338,6 +365,10 @@ try:
                         )
 
                     else:
+                        release_left_mouse()
+                        left_pinching = False
+                        right_pinching = False
+                        double_pinching = False
                         scroll_previous_y = None
                         scroll_accumulator = 0.0
                         status = "SHOW YOUR HAND"
@@ -430,7 +461,10 @@ try:
 
 finally:
 
-    camera.release()
-    cv2.destroyAllWindows()
+    try:
+        release_left_mouse()
+    finally:
+        camera.release()
+        cv2.destroyAllWindows()
 
-    print("VIRTUAL CONTROL CLOSED")
+        print("VIRTUAL CONTROL CLOSED")
